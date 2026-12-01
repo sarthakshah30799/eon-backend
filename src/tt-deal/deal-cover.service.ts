@@ -653,6 +653,12 @@ export class DealCoverService {
         partyProfileId: query.partyProfileId,
       });
     }
+    const passengerPan = this.clean(query.passengerPan)?.toUpperCase();
+    if (passengerPan) {
+      qb.andWhere("UPPER(cover.passengerPan) = :passengerPan", {
+        passengerPan,
+      });
+    }
     if (query.dateFrom) {
       qb.andWhere("cover.transactionDate >= :dateFrom", {
         dateFrom: toUtcDateOnly(query.dateFrom),
