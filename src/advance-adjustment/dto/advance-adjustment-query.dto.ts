@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
 } from "class-validator";
 import { PaginationQueryDto } from "../../common/pagination";
 import { AdvanceAdjustmentStatus } from "../advance-adjustment.enums";
@@ -65,6 +66,14 @@ export class OutstandingSalesForAdjustmentQueryDto extends PaginationQueryDto {
   @IsDateString()
   @IsNotEmpty()
   asOnDate: string;
+
+  @ApiProperty({ description: "Passenger PAN Number (10-character Indian PAN)" })
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/i, {
+    message: "PAN Number must be a valid 10-character Indian PAN",
+  })
+  panNumber: string;
 
   @ApiPropertyOptional({ description: "Search by sale number" })
   @IsString()

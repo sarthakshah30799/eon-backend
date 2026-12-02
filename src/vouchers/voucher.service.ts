@@ -2420,32 +2420,19 @@ export class VoucherService implements OnModuleInit {
       .getRawAndEntities();
 
     const receiptIds = rows.entities.map((e) => e.id);
-    const refundConsumedMap = new Map<string, number>();
-    if (receiptIds.length > 0) {
-      try {
-        const refundRows = await this.database2
-          .createQueryBuilder()
-          .select("ari.receipt_voucher_id", "voucherId")
-          .addSelect("COALESCE(SUM(ari.refund_amount), 0)", "totalRefunded")
-          .from("advance_refund_items", "ari")
-          .innerJoin("advance_refund", "ar", "ar.id = ari.advance_refund_id")
-          .where("ari.receipt_voucher_id IN (:...receiptIds)", { receiptIds })
-          .andWhere("ar.status != 'CANCELLED'")
-          .groupBy("ari.receipt_voucher_id")
-          .getRawMany();
-        refundRows.forEach((r) => {
-          refundConsumedMap.set(r.voucherId, cents(r.totalRefunded ?? 0));
-        });
-      } catch {
-        // Table may not exist yet in test environment prior to migration
-      }
-    }
+    const { refundConsumedMap, adjustmentConsumedMap } =
+      await this.getAdvanceRefundAndAdjustmentConsumed(
+        this.database2,
+        receiptIds,
+      );
 
     return rows.entities
       .map((voucher, index) => {
         const consumedBills = cents(rows.raw[index]?.consumed ?? 0);
         const consumedRefunds = refundConsumedMap.get(voucher.id) ?? 0;
-        const totalConsumed = consumedBills + consumedRefunds;
+        const consumedAdjustments = adjustmentConsumedMap.get(voucher.id) ?? 0;
+        const totalConsumed =
+          consumedBills + consumedRefunds + consumedAdjustments;
         const availableAmount = money(
           Math.max(0, cents(voucher.finalAmount) - totalConsumed),
         );
@@ -2457,6 +2444,86 @@ export class VoucherService implements OnModuleInit {
         };
       })
       .filter((v) => Number(v.availableAmount) > 0);
+  }
+
+  private async getAdvanceRefundAndAdjustmentConsumed(
+    queryable: Pick<DataSource, "query">,
+    receiptIds: string[],
+  ): Promise<{
+    refundConsumedMap: Map<string, number>;
+    adjustmentConsumedMap: Map<string, number>;
+  }> {
+    const refundConsumedMap = new Map<string, number>();
+    const adjustmentConsumedMap = new Map<string, number>();
+    if (!receiptIds.length) {
+      return { refundConsumedMap, adjustmentConsumedMap };
+    }
+
+    try {
+      const refundRows: Array<{
+        voucherId?: string;
+        voucherid?: string;
+        totalRefunded?: string | number;
+        totalrefunded?: string | number;
+      }> = await queryable.query(
+        `
+          SELECT
+            ari.receipt_voucher_id::text AS "voucherId",
+            COALESCE(SUM(ari.refund_amount), 0)::text AS "totalRefunded"
+          FROM advance_refund_items ari
+          INNER JOIN advance_refund ar ON ar.id = ari.advance_refund_id
+          WHERE ari.receipt_voucher_id = ANY($1::uuid[])
+            AND ar.status <> 'CANCELLED'
+            AND ar.deleted_at IS NULL
+            AND ari.deleted_at IS NULL
+          GROUP BY ari.receipt_voucher_id
+        `,
+        [receiptIds],
+      );
+      refundRows.forEach((r) => {
+        const voucherId = String(r.voucherId ?? r.voucherid ?? "").trim();
+        if (!voucherId) return;
+        refundConsumedMap.set(
+          voucherId,
+          cents(r.totalRefunded ?? r.totalrefunded ?? 0),
+        );
+      });
+    } catch {
+      // Table may not exist yet in test environment prior to migration
+    }
+
+    try {
+      const adjustmentRows: Array<{
+        voucherId?: string;
+        voucherid?: string;
+        totalAdjusted?: string | number;
+        totaladjusted?: string | number;
+      }> = await queryable.query(
+        `
+          SELECT
+            aa.receipt_voucher_id::text AS "voucherId",
+            COALESCE(SUM(aa.total_adjustment_amount), 0)::text AS "totalAdjusted"
+          FROM advance_adjustment aa
+          WHERE aa.receipt_voucher_id = ANY($1::uuid[])
+            AND aa.status <> 'CANCELLED'
+            AND aa.deleted_at IS NULL
+          GROUP BY aa.receipt_voucher_id
+        `,
+        [receiptIds],
+      );
+      adjustmentRows.forEach((r) => {
+        const voucherId = String(r.voucherId ?? r.voucherid ?? "").trim();
+        if (!voucherId) return;
+        adjustmentConsumedMap.set(
+          voucherId,
+          cents(r.totalAdjusted ?? r.totaladjusted ?? 0),
+        );
+      });
+    } catch {
+      // Column/table may not exist yet before migration
+    }
+
+    return { refundConsumedMap, adjustmentConsumedMap };
   }
 
   async outstandingBills(
@@ -2662,7 +2729,15 @@ export class VoucherService implements OnModuleInit {
           { transactionId: transaction.id },
         )
         .getRawOne();
-      if (requested > cents(voucher.finalAmount) - cents(consumed?.amount ?? 0))
+      const { refundConsumedMap, adjustmentConsumedMap } =
+        await this.getAdvanceRefundAndAdjustmentConsumed(manager, [voucher.id]);
+      const otherConsumed =
+        (refundConsumedMap.get(voucher.id) ?? 0) +
+        (adjustmentConsumedMap.get(voucher.id) ?? 0);
+      if (
+        requested >
+        cents(voucher.finalAmount) - cents(consumed?.amount ?? 0) - otherConsumed
+      )
         throw new ConflictException(
           `Advance ${voucher.number} no longer has sufficient available balance`,
         );
@@ -2731,7 +2806,15 @@ export class VoucherService implements OnModuleInit {
           { applicationId: row.id },
         )
         .getRawOne();
-      if (cents(consumption?.amount ?? 0) > cents(voucher.finalAmount))
+      const { refundConsumedMap, adjustmentConsumedMap } =
+        await this.getAdvanceRefundAndAdjustmentConsumed(manager, [voucher.id]);
+      const otherConsumed =
+        (refundConsumedMap.get(voucher.id) ?? 0) +
+        (adjustmentConsumedMap.get(voucher.id) ?? 0);
+      if (
+        cents(consumption?.amount ?? 0) + otherConsumed >
+        cents(voucher.finalAmount)
+      )
         throw new ConflictException(
           `Advance ${voucher.number} no longer has sufficient available balance`,
         );
