@@ -10,9 +10,11 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from "class-validator";
+import { EmptyStringToUndefined } from "../../common/decorators/empty-string-to-undefined.decorator";
 import { PaginationQueryDto } from "../../common/pagination";
 import { StringArrayQuery } from "../../common/transformers/parse-boolean-query";
 import { ClientType } from "../../party-profiles/party-profile.entity";
@@ -60,10 +62,14 @@ export class CreateDealCoverDto {
   @MaxLength(200)
   passengerName?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: "ABCDE1234F" })
+  @EmptyStringToUndefined()
   @IsOptional()
   @IsString()
   @MaxLength(20)
+  @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/i, {
+    message: "PAN must be a valid 10-character Indian PAN",
+  })
   passengerPan?: string;
 
   @ApiPropertyOptional()
@@ -168,6 +174,18 @@ export class DealCoverListQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID()
   partyProfileId?: string;
+
+  @ApiPropertyOptional({
+    description: "Exact passenger PAN match (case-insensitive)",
+    example: "ABCDE1234F",
+  })
+  @EmptyStringToUndefined()
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/i, {
+    message: "PAN must be a valid 10-character Indian PAN",
+  })
+  passengerPan?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

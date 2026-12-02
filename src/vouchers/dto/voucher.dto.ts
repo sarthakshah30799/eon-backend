@@ -262,6 +262,17 @@ export class VoucherListQueryDto extends PaginationQueryDto {
 
 export class AvailableAdvanceQueryDto {
   @ApiProperty() @IsUUID() partyProfileId: string;
+  @ApiProperty({
+    description:
+      "Advances are scoped by voucher PAN (same individual party can have different PANs)",
+  })
+  @EmptyStringToUndefined()
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/i, {
+    message: "PAN Number must be a valid 10-character Indian PAN",
+  })
+  panNumber: string;
   @ApiProperty() @IsUUID() branchId: string;
   @ApiProperty() @IsUUID() counterId: string;
   @ApiProperty() @IsDateString() transactionDate: string;

@@ -2366,6 +2366,11 @@ export class VoucherService implements OnModuleInit {
     const effectiveBranch = workplace.branch.id;
     const party = await this.party(query.partyProfileId);
     await this.assertPartyVisible(party, actorId, effectiveBranch, session);
+    const panNumber = normalizePan(query.panNumber);
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber))
+      throw new BadRequestException(
+        "PAN Number must be a valid 10-character Indian PAN",
+      );
     const expectedMode =
       query.paymentMethod === TransactionPaymentMethod.CASH
         ? VoucherAccountMode.CASH
@@ -2391,6 +2396,9 @@ export class VoucherService implements OnModuleInit {
       )
       .where("voucher.voucherType = :type", { type })
       .andWhere("voucher.partyProfileId = :partyId", { partyId: party.id })
+      .andWhere("UPPER(COALESCE(voucher.panNumber, '')) = :panNumber", {
+        panNumber,
+      })
       .andWhere("voucher.branchId = :branchId", { branchId: effectiveBranch })
       .andWhere("voucher.transactionDate <= :transactionDate", {
         transactionDate: query.transactionDate.slice(0, 10),
