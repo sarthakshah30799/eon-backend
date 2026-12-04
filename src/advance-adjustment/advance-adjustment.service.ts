@@ -379,6 +379,18 @@ export class AdvanceAdjustmentService {
             `Sale ${locked.number} branch does not match selected branch`,
           );
         }
+        const effectivePan = normalizeUpper(panNumber || receipt.panNumber);
+        const salePassengerPan = normalizeUpper(
+          String(
+            (locked.passengerSnapshot as Record<string, unknown> | null)
+              ?.panNumber ?? "",
+          ),
+        );
+        if (effectivePan && salePassengerPan !== effectivePan) {
+          throw new BadRequestException(
+            `Sale ${locked.number} passenger PAN does not match selected PAN ${effectivePan}`,
+          );
+        }
         const saleDate = toDateOnly(locked.transactionDate) ?? "";
         if (saleDate > asOnDate) {
           throw new BadRequestException(
@@ -790,6 +802,13 @@ export class AdvanceAdjustmentService {
     if (!party)
       throw new NotFoundException("Party profile not found or inactive");
 
+    const panNumber = normalizeUpper(query.panNumber);
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(panNumber)) {
+      throw new BadRequestException(
+        "PAN Number must be a valid 10-character Indian PAN",
+      );
+    }
+
     const asOnDate = query.asOnDate.slice(0, 10);
     const pagination = normalizePagination(query);
 
@@ -804,6 +823,10 @@ export class AdvanceAdjustmentService {
       .andWhere("tx.branchId = :branchId", { branchId: branch.id })
       .andWhere("tx.status = :status", { status: TransactionStatus.APPROVED })
       .andWhere("tx.isLatest = true")
+      .andWhere(
+        `UPPER(COALESCE(tx.passenger_snapshot->>'panNumber', '')) = :panNumber`,
+        { panNumber },
+      )
       .andWhere("tx.transactionDate <= :asOnDate", { asOnDate })
       .andWhere(
         `(tx.final_amount - COALESCE(tx.by_cash, 0) - COALESCE(tx.by_cheque, 0) - COALESCE(tx.by_card, 0) - COALESCE(tx.by_transfer, 0) - COALESCE(tx.by_other, 0)) > 0`,
